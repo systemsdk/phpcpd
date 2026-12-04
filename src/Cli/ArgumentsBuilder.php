@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Systemsdk\PhpCPD\Cli;
 
-use SebastianBergmann\CliParser\Exception as CliParserException;
-use SebastianBergmann\CliParser\Parser as CliParser;
 use Systemsdk\PhpCPD\Config\Config;
 use Systemsdk\PhpCPD\Exceptions\ArgumentsBuilderException;
+use Systemsdk\PhpCPD\Exceptions\CliParserException;
 use Systemsdk\PhpCPD\Exceptions\InvalidConfigurationException;
 
 use function getcwd;
@@ -46,7 +45,6 @@ final class ArgumentsBuilder
     public function build(array $argv): Arguments
     {
         try {
-            /** @var list<string> $argv */
             $options = new CliParser()->parse(
                 $argv,
                 self::OPTION_HELP_SHORT_NAME . self::OPTION_VERSION_SHORT_NAME,

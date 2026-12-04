@@ -29,8 +29,8 @@ return Config::make()
     // Minimum number of identical lines to be considered a clone (Default: 5)
     ->withMinLines(5)
 
-    // Minimum number of identical tokens to be considered a clone (Default: 70)
-    ->withMinTokens(70)
+    // Minimum number of identical tokens to be considered a clone (Default: 100)
+    ->withMinTokens(100)
 
     // Select which algorithm to use: useRabinKarpAlgorithm() or useSuffixTreeAlgorithm() (Default: Rabin-Karp)
     ->useRabinKarpAlgorithm()
@@ -38,8 +38,8 @@ return Config::make()
     // Distance in number of edits between two clones (Only for suffix-tree; Default: 0)
     ->withEditDistance(0)
 
-    // Minimum equality at start of clone (Only for suffix-tree; Default: 10)
-    ->withHeadEquality(10)
+    // Minimum equality at start of clone (Only for suffix-tree; Default: 30)
+    ->withHeadEquality(30)
 
     // Fuzz variable names (Default: false)
     ->withFuzzy(false)

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="phpcpd" default="setup">
     <property name="basedir" value="." override="false"/>
-    <property name="version" value="9.2.0" override="false"/>
+    <property name="version" value="9.3.0" override="false"/>
     <target name="setup" depends="clean,install-dependencies"/>
 
     <target name="clean" description="Cleanup build artifacts">
@@ -66,33 +66,8 @@
             </fileset>
         </copy>
 
-        <copy file="${basedir}/vendor/sebastian/cli-parser/LICENSE" tofile="${basedir}/build/phar/sebastian-cli-parser/LICENSE"/>
-        <copy todir="${basedir}/build/phar/sebastian-cli-parser">
-            <fileset dir="${basedir}/vendor/sebastian/cli-parser/src">
-                <include name="**/*.php" />
-            </fileset>
-        </copy>
-
-        <copy file="${basedir}/vendor/sebastian/version/LICENSE" tofile="${basedir}/build/phar/sebastian-version/LICENSE"/>
-        <copy todir="${basedir}/build/phar/sebastian-version">
-            <fileset dir="${basedir}/vendor/sebastian/version/src">
-                <include name="**/*.php" />
-            </fileset>
-        </copy>
-
-        <copy file="${basedir}/vendor/phpunit/php-file-iterator/LICENSE" tofile="${basedir}/build/phar/phpunit-php-file-iterator/LICENSE"/>
-        <copy todir="${basedir}/build/phar/phpunit-php-file-iterator">
-            <fileset dir="${basedir}/vendor/phpunit/php-file-iterator/src">
-                <include name="**/*.php" />
-            </fileset>
-        </copy>
-
-        <copy file="${basedir}/vendor/phpunit/php-timer/LICENSE" tofile="${basedir}/build/phar/phpunit-php-timer/LICENSE"/>
-        <copy todir="${basedir}/build/phar/phpunit-php-timer">
-            <fileset dir="${basedir}/vendor/phpunit/php-timer/src">
-                <include name="**/*.php" />
-            </fileset>
-        </copy>
+        <copy file="${basedir}/LICENSE" tofile="${basedir}/build/phar/LICENSE"/>
+        <copy file="${basedir}/THIRD-PARTY-NOTICES" tofile="${basedir}/build/phar/THIRD-PARTY-NOTICES"/>
 
         <exec executable="${basedir}/build/phar-manifest.php" output="${basedir}/build/phar/manifest.txt">
             <env key="VERSION" value="${version}"/>

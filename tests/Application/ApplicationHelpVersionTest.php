@@ -68,9 +68,30 @@ final class ApplicationHelpVersionTest extends TestCase
         // Must return 0 according to line 61 in the screenshot
         self::assertSame(0, $exitCode, 'Application should return success code 0 for --help flag.');
 
-        // Output must contain the version string and some help instructions
+        // Output must contain the version string and synchronized help instructions
         self::assertStringContainsString('Copy/Paste Detector', $output);
-        self::assertStringContainsString('Usage:', $output);
+        self::assertStringContainsString('phpcpd [options] <directory|file>...', $output);
+        self::assertStringContainsString('Options for CI/CD:', $output);
         self::assertStringContainsString('options:', $output);
+        self::assertStringContainsString('-v, --version', $output);
+        self::assertStringContainsString('-h, --help', $output);
+    }
+
+    public function testShortFlagsForVersionAndHelpReturnSuccessCode(): void
+    {
+        $application = new Application();
+
+        ob_start();
+        $versionCode = $application->run(['phpcpd', '-v']);
+        $versionOutput = (string)ob_get_clean();
+
+        ob_start();
+        $helpCode = $application->run(['phpcpd', '-h']);
+        $helpOutput = (string)ob_get_clean();
+
+        self::assertSame(0, $versionCode);
+        self::assertStringContainsString('Copy/Paste Detector', $versionOutput);
+        self::assertSame(0, $helpCode);
+        self::assertStringContainsString('phpcpd [options] <directory|file>...', $helpOutput);
     }
 }

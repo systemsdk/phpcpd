@@ -2,6 +2,7 @@
 .DS_Store
 npm-debug.log
 yarn-error.log
+/skills/
 
 ### PhpStorm / IntelliJ IDEA Shared Configs ###
 # 1. Personal editor state (changes frequently, causes merge conflicts)
