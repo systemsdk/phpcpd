@@ -3,36 +3,45 @@
 
 declare(strict_types=1);
 
-if (version_compare('8.4.0', PHP_VERSION, '>')) {
-    fwrite(
-        STDERR,
-        sprintf(
-            'This version of PHPCPD requires PHP 8.4 (or later).' . PHP_EOL .
-            'You are using PHP %s%s.' . PHP_EOL,
-            PHP_VERSION,
-            defined('PHP_BINARY') ? ' (' . PHP_BINARY . ')' : ''
-        )
-    );
+use Systemsdk\PhpCPD\Cli\Application;
 
-    die(1);
-}
+$autoloadCandidates = [
+    $GLOBALS['_composer_autoload_path'] ?? null,
+    __DIR__ . '/../../autoload.php',
+    __DIR__ . '/vendor/autoload.php',
+];
 
-$loaded = false;
+$autoloadPath = null;
 
-foreach ([__DIR__ . '/../../autoload.php', __DIR__ . '/vendor/autoload.php'] as $file) {
-    if (file_exists($file)) {
-        require $file;
-        $loaded = true;
+foreach ($autoloadCandidates as $candidate) {
+    if (is_string($candidate) && $candidate !== '' && @is_file($candidate)) {
+        $autoloadPath = $candidate;
+
         break;
     }
 }
 
-if (!$loaded) {
-    die(
-        'You need to set up the project dependencies using the following commands:' . PHP_EOL .
-        'wget http://getcomposer.org/composer.phar' . PHP_EOL .
-        'php composer.phar install' . PHP_EOL
-    );
+unset($autoloadCandidates, $candidate);
+
+if ($autoloadPath === null) {
+    $stderr = defined('STDERR') ? STDERR : @fopen('php://stderr', 'wb');
+
+    if (is_resource($stderr)) {
+        fwrite(
+            $stderr,
+            'Composer autoloader not found. Run "composer install" or see https://getcomposer.org/.' . PHP_EOL
+        );
+    }
+
+    exit(1);
 }
 
-exit(new \Systemsdk\PhpCPD\Cli\Application()->run($_SERVER['argv']));
+require_once $autoloadPath;
+unset($autoloadPath);
+
+$rawArgv = $argv ?? $_SERVER['argv'] ?? [];
+$cliArgv = is_array($rawArgv) ? array_values(array_map('strval', array_filter($rawArgv, 'is_scalar'))) : [];
+unset($rawArgv);
+
+$application = new Application();
+exit($application->run($cliArgv));

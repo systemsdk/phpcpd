@@ -121,10 +121,10 @@ update: ## Update composer dependencies & tools
 composer-audit: ## Check installed packages for security vulnerabilities
 	@make exec-bash cmd="COMPOSER_MEMORY_LIMIT=-1 composer audit"
 
-phar: ## Create PHAR archive of phpcpd and all its dependencies
+phar: ## Create standalone PHAR archive of PHPCPD
 	@make exec cmd="php phing.phar phar"
 
-signed-phar: ## Create signed PHAR archive of PHPCPD and all its dependencies (release)
+signed-phar: ## Create signed PHAR archive of PHPCPD (release)
 	@make exec cmd="php phing.phar signed-phar"
 
 phpunit: ## Run the PHPUnit test suite
