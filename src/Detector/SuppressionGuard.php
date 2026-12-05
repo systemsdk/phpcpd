@@ -42,21 +42,21 @@ final class SuppressionGuard
      *
      * @return array<int, array{start: int, end: int}>
      */
-    public function getSuppressedRanges(string $file): array
+    public function getSuppressedRanges(string $file, ?string $content = null): array
     {
         if (isset($this->cache[$file])) {
             return $this->cache[$file];
         }
 
         $this->cache[$file] = [];
-        $content = @file_get_contents($file);
+        $fileContent = $content ?? @file_get_contents($file);
 
         // Fast-path: skip expensive token_get_all() if the file does not mention SuppressCpd at all
-        if ($content === false || !str_contains($content, 'SuppressCpd')) {
+        if ($fileContent === false || $fileContent === '' || !str_contains($fileContent, 'SuppressCpd')) {
             return [];
         }
 
-        $tokens = token_get_all($content);
+        $tokens = token_get_all($fileContent);
         $count = count($tokens);
 
         for ($i = 0; $i < $count; $i++) {

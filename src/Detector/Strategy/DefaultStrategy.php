@@ -45,13 +45,13 @@ final class DefaultStrategy extends AbstractStrategy
      */
     public function processFile(string $file, CodeCloneMap $result): void
     {
-        $suppressedRanges = $this->guard->getSuppressedRanges($file);
+        $buffer = (string)file_get_contents($file);
+        $suppressedRanges = $this->guard->getSuppressedRanges($file, $buffer);
         $hasSuppressed = $suppressedRanges !== [];
 
         foreach ($suppressedRanges as $range) {
             $result->addSuppressed($range['end'] - $range['start'] + 1);
         }
-        $buffer = (string)file_get_contents($file);
         /** @var array<int, int> $currentTokenPositions */
         $currentTokenPositions = [];
         /** @var array<int, int> $currentTokenRealPositions */

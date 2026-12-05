@@ -58,13 +58,13 @@ final class SuffixTreeStrategy extends AbstractStrategy
 
     public function processFile(string $file, CodeCloneMap $result): void
     {
-        $suppressedRanges = $this->guard->getSuppressedRanges($file);
+        $content = (string)file_get_contents($file);
+        $suppressedRanges = $this->guard->getSuppressedRanges($file, $content);
         $hasSuppressed = $suppressedRanges !== [];
 
         foreach ($suppressedRanges as $range) {
             $result->addSuppressed($range['end'] - $range['start'] + 1);
         }
-        $content = (string)file_get_contents($file);
         $tokens = token_get_all($content);
         $attributeDepth = 0;
         $wasSuppressed = false;

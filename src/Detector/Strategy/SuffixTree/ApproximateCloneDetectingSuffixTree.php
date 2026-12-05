@@ -52,7 +52,7 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
      *
      * @var array<int[]>
      */
-    private array $edBuffer;
+    private array $edBuffer = [];
 
     /**
      * Number of units that must be equal at the start of a clone.
@@ -71,8 +71,6 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
     {
         parent::__construct($word);
 
-        $arr = array_fill(0, self::MAX_LENGTH, 0);
-        $this->edBuffer = array_fill(0, self::MAX_LENGTH, $arr);
         $this->ensureChildLists();
         $this->leafCount = array_fill(0, $this->numNodes, 0);
         $this->initLeafCount(0);
@@ -91,6 +89,10 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
      */
     public function findClones(int $minLength, int $maxErrors, int $headEquality): array
     {
+        if ($maxErrors !== 0 && $this->edBuffer === []) {
+            $this->edBuffer = array_fill(0, self::MAX_LENGTH, array_fill(0, self::MAX_LENGTH, 0));
+        }
+
         $this->minLength = $minLength;
         $this->headEquality = $headEquality;
         $this->cloneInfos = [];

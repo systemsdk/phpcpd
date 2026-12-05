@@ -6,13 +6,15 @@ namespace Systemsdk\PhpCPD;
 
 use Systemsdk\PhpCPD\Exceptions\ProcessingResultException;
 
-use function array_map;
 use function array_slice;
 use function current;
 use function file;
 use function implode;
 use function is_file;
 use function md5;
+use function str_ends_with;
+use function str_replace;
+use function substr;
 
 final class CodeClone
 {
@@ -24,7 +26,8 @@ final class CodeClone
      * @var array<string, CodeCloneFile>
      */
     private array $files = [];
-    private string $lines = '';
+    private ?string $lines = null;
+    private ?bool $isExact = null;
 
     /**
      * @throws ProcessingResultException
@@ -45,6 +48,7 @@ final class CodeClone
 
         if (!isset($this->files[$id])) {
             $this->files[$id] = $file;
+            $this->isExact = null;
         }
     }
 
@@ -61,33 +65,33 @@ final class CodeClone
      */
     public function lines(string $indent = ''): string
     {
-        if (!empty($this->lines)) {
-            return $this->lines;
-        }
+        if ($this->lines === null) {
+            /** @var CodeCloneFile $file */
+            $file = current($this->files);
+            $fileData = file($file->name());
 
-        /** @var CodeCloneFile $file */
-        $file = current($this->files);
-        $fileData = file($file->name());
+            if ($fileData === false) {
+                throw new ProcessingResultException('Unable to read file: ' . $file->name());
+            }
 
-        if ($fileData === false) {
-            throw new ProcessingResultException('Unable to read file: ' . $file->name());
-        }
-
-        $this->lines = implode(
-            '',
-            array_map(
-                static function (string $line) use ($indent) {
-                    return $indent . $line;
-                },
+            $this->lines = implode(
+                '',
                 array_slice(
                     $fileData,
                     $file->startLine() - 1,
                     $this->numberOfLines
                 )
-            )
-        );
+            );
+        }
 
-        return $this->lines;
+        if ($indent === '' || $this->lines === '') {
+            return $this->lines;
+        }
+
+        $hasTrailingNewline = str_ends_with($this->lines, "\n");
+        $body = $hasTrailingNewline ? substr($this->lines, 0, -1) : $this->lines;
+
+        return $indent . str_replace("\n", "\n" . $indent, $body) . ($hasTrailingNewline ? "\n" : '');
     }
 
     public function numberOfLines(): int
@@ -107,6 +111,10 @@ final class CodeClone
 
     public function isExact(): bool
     {
+        if ($this->isExact !== null) {
+            return $this->isExact;
+        }
+
         // 1. Use the already cached text of the first file (it was loaded when __construct called lines())
         $baseText = $this->lines();
 
@@ -123,13 +131,13 @@ final class CodeClone
             $filename = $file->name();
 
             if (!is_file($filename)) {
-                return false;
+                return $this->isExact = false;
             }
 
             $fileData = file($filename);
 
             if ($fileData === false) {
-                return false;
+                return $this->isExact = false;
             }
 
             $currentText = implode(
@@ -139,10 +147,10 @@ final class CodeClone
 
             // 2. Early exit: break the loop on the first mismatch
             if ($currentText !== $baseText) {
-                return false;
+                return $this->isExact = false;
             }
         }
 
-        return true;
+        return $this->isExact = true;
     }
 }
