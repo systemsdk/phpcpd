@@ -89,7 +89,7 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
      */
     public function findClones(int $minLength, int $maxErrors, int $headEquality): array
     {
-        if ($maxErrors !== 0 && $this->edBuffer === []) {
+        if ($maxErrors > 0 && $this->edBuffer === []) {
             $this->edBuffer = array_fill(0, self::MAX_LENGTH, array_fill(0, self::MAX_LENGTH, 0));
         }
 
@@ -136,6 +136,14 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
 
             if ($existingClones !== null) {
                 foreach ($existingClones as $ci) {
+                    // Only the entry stored at the head's own start position carries the head's length.
+                    // Entries stored at other positions belong to the other occurrences: they reference
+                    // the head token but hold the other occurrence's length, which differs from the head's
+                    // length for approximate clones (edit distance > 0) and would over-extend the head.
+                    if ($ci->position !== $index) {
+                        continue;
+                    }
+
                     // length = number of tokens
                     if ($ci->length >= $minLength) {
                         $mapKey = $ci->token->file . ':' . $ci->token->line;
@@ -247,7 +255,7 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
         }
 
         // calculate cheapest match
-        if ($maxErrors === 0) {
+        if ($maxErrors <= 0) {
             $best = 0;
             $iBest = $currentLength;
             $jBest = $currentLength;
@@ -255,8 +263,9 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
             $best = $maxErrors + 42;
             $iBest = 0;
             $jBest = 0;
+            $maxOffset = min($currentLength, $maxErrors);
 
-            for ($k = 0; $k <= $currentLength; $k++) {
+            for ($k = 0; $k <= $maxOffset; $k++) {
                 $i = $currentLength - $k;
                 $j = $currentLength;
 
@@ -399,11 +408,20 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
             return $currentLength - 1;
         }
 
-        $this->edBuffer[0][0] = 0;
         $headRemaining = $this->headEquality - ($wordPosition - $wordStart);
+        $exactSoFar = true;
+        $inf = $maxErrors + 42;
+
+        if ($maxErrors > 0) {
+            $this->edBuffer[0][0] = 0;
+        }
 
         for ($currentLength = 1; $currentLength <= $currentNodeWordLength; $currentLength++) {
             if ($wordPosition + $currentLength >= $wordCount) {
+                break;
+            }
+
+            if ($currentLength > $headRemaining && $maxErrors < 0) {
                 break;
             }
 
@@ -418,28 +436,44 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
             $iCharHash = $iChar->hash;
             $jCharHash = $jChar->hash;
 
-            // Fast-forward during headEquality window where 0 errors are permitted
-            if ($currentLength <= $headRemaining) {
-                if ($iCharHash !== $jCharHash) {
+            // Fast-forward while 0 errors have occurred (both inside and beyond headEquality window)
+            if ($exactSoFar) {
+                if ($iCharHash === $jCharHash) {
+                    continue;
+                }
+
+                if ($currentLength <= $headRemaining) {
                     break;
                 }
 
-                for ($k = 0; $k <= $currentLength; $k++) {
-                    $diff = $currentLength - $k;
-                    $this->edBuffer[$k][$currentLength] = $diff;
-                    $this->edBuffer[$currentLength][$k] = $diff;
-                }
+                $exactSoFar = false;
+                $prevLen = $currentLength - 1;
 
-                continue;
+                if ($prevLen > 0) {
+                    $initStart = max(0, $prevLen - $maxErrors);
+                    for ($k = $initStart; $k <= $prevLen; $k++) {
+                        $diff = $prevLen - $k;
+                        $this->edBuffer[$k][$prevLen] = $diff;
+                        $this->edBuffer[$prevLen][$k] = $diff;
+                    }
+                }
             }
 
-            /** @var int<1, max> $best */
-            $best = $currentLength;
-            $this->edBuffer[0][$currentLength] = $currentLength;
-            $this->edBuffer[$currentLength][0] = $currentLength;
+            // Ukkonen's banded Levenshtein DP: any cell with |i - j| > $maxErrors has distance > $maxErrors
+            if ($currentLength <= $maxErrors) {
+                $best = $currentLength;
+                $this->edBuffer[0][$currentLength] = $currentLength;
+                $this->edBuffer[$currentLength][0] = $currentLength;
+                $kMin = 1;
+            } else {
+                $best = $inf;
+                $kMin = $currentLength - $maxErrors;
+                $this->edBuffer[$kMin - 1][$currentLength] = $inf;
+                $this->edBuffer[$currentLength][$kMin - 1] = $inf;
+            }
 
-            // Inlined matrix completion for column $currentLength (jCharHash is invariant)
-            for ($k = 1; $k < $currentLength; $k++) {
+            // Banded completion for column $currentLength (jCharHash is invariant)
+            for ($k = $kMin; $k < $currentLength; $k++) {
                 $val1 = $this->edBuffer[$k - 1][$currentLength];
                 $val2 = $this->edBuffer[$k][$currentLength - 1];
                 $insertDelete = 1 + ($val1 < $val2 ? $val1 : $val2);
@@ -453,11 +487,11 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
                 }
             }
 
-            // Inlined matrix completion for row $currentLength (iCharHash is invariant)
+            // Banded completion for row $currentLength (iCharHash is invariant)
             $prevRow = $this->edBuffer[$currentLength - 1];
             $currRow = &$this->edBuffer[$currentLength];
 
-            for ($k = 1; $k < $currentLength; $k++) {
+            for ($k = $kMin; $k < $currentLength; $k++) {
                 $val1 = $prevRow[$k];
                 $val2 = $currRow[$k - 1];
                 $insertDelete = 1 + ($val1 < $val2 ? $val1 : $val2);
@@ -490,6 +524,15 @@ class ApproximateCloneDetectingSuffixTree extends SuffixTree
             }
         }
         $currentLength--;
+
+        if ($exactSoFar && $currentLength > 0 && $maxErrors > 0) {
+            $initStart = max(0, $currentLength - $maxErrors);
+            for ($k = $initStart; $k <= $currentLength; $k++) {
+                $diff = $currentLength - $k;
+                $this->edBuffer[$k][$currentLength] = $diff;
+                $this->edBuffer[$currentLength][$k] = $diff;
+            }
+        }
 
         return $currentLength;
     }

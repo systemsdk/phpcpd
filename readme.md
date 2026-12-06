@@ -182,6 +182,11 @@ Unlike traditional sliding-window approaches, the Suffix Tree builds a global gr
 * **Early Scanning Cutoff:** The tree traversal is mathematically constrained by your `--min-tokens` limit. If a branch has fewer remaining tokens than the required minimum, the engine immediately halts the evaluation, reducing execution time by up to 40% even during deep fuzzy analysis.
 * **Character-Level Precision:** Single-character primitive tokens (like `+`, `*`, `=`, `{`) are strictly captured via their ASCII values. This guarantees flawless structural comparison and eliminates false positives between methods that share the same skeleton but use different logic or math.
 
+**Overlapping clones (both algorithms):** Before the report is printed, clones are filtered from the largest to the smallest, and a copy whose lines are already covered by a larger reported clone is dropped, so the same code is not reported twice. Line ranges are end-exclusive (`3-27 (24 lines)` means lines 3–26). Two clones that only share one boundary line (one ends and the next one starts on the same line, e.g. `} foreach (...) {`) are both kept. Known limitations:
+* A smaller clone that partially overlaps a larger one is not trimmed, it is dropped as a whole. Its few extra lines are not reported (e.g. the tail of an approximate clone found with `--edit-distance`), unless only one of its copies is uncovered: such a copy is still reported, paired with an already reported copy.
+* Filtering is greedy, so reporting one clone can in rare cases hide a smaller overlapping one.
+* With `--edit-distance > 0`, an approximate clone may end inside the first statement of the following code (the allowed edits are spent on it), so two copies of a repeated block in the same file can share one line.
+
 ## HTML Report
 `phpcpd` supports generating visual HTML reports for easier analysis of duplicated code. To utilize this feature, you must have the [Xalan](https://xalan.apache.org/) XSLT processor installed on your local machine or within your Docker environment.
 

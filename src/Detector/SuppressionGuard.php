@@ -8,6 +8,7 @@ use function count;
 use function file_get_contents;
 use function is_array;
 use function str_contains;
+use function substr_count;
 use function token_get_all;
 
 use const T_ATTRIBUTE;
@@ -182,10 +183,12 @@ final class SuppressionGuard
      */
     private function findScopeEnd(int $currentIndex, int $limitIndex, array $tokens): int
     {
-        // Go backwards from the current token to find the last token with a line number
+        // Go backwards from the current token to find the last token with a line number.
+        // Its end line (start line + contained newlines) is the line of any single-character
+        // tokens that follow it, e.g. a closing "}" preceded by a T_WHITESPACE "\n    ".
         for ($z = $currentIndex; $z > $limitIndex; $z--) {
             if (isset($tokens[$z]) && is_array($tokens[$z])) {
-                return (int)$tokens[$z][2];
+                return (int)$tokens[$z][2] + substr_count($tokens[$z][1], "\n");
             }
         }
 

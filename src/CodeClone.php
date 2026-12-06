@@ -21,6 +21,7 @@ final class CodeClone
     private readonly int $numberOfLines;
     private readonly int $numberOfTokens;
     private readonly string $id;
+    private readonly string $groupKey;
 
     /**
      * @var array<string, CodeCloneFile>
@@ -30,16 +31,25 @@ final class CodeClone
     private ?bool $isExact = null;
 
     /**
+     * @param string|null $groupKey clones with the same group key are merged into one clone by CodeCloneMap
+     *                              (default: the id, i.e. the same text of the first file)
+     *
      * @throws ProcessingResultException
      */
-    public function __construct(CodeCloneFile $fileA, CodeCloneFile $fileB, int $numberOfLines, int $numberOfTokens)
-    {
+    public function __construct(
+        CodeCloneFile $fileA,
+        CodeCloneFile $fileB,
+        int $numberOfLines,
+        int $numberOfTokens,
+        ?string $groupKey = null
+    ) {
         $this->add($fileA);
         $this->add($fileB);
 
         $this->numberOfLines = $numberOfLines;
         $this->numberOfTokens = $numberOfTokens;
         $this->id = md5($this->lines());
+        $this->groupKey = $groupKey ?? $this->id;
     }
 
     public function add(CodeCloneFile $file): void
@@ -107,6 +117,11 @@ final class CodeClone
     public function id(): string
     {
         return $this->id;
+    }
+
+    public function groupKey(): string
+    {
+        return $this->groupKey;
     }
 
     public function isExact(): bool
