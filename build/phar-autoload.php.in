@@ -3,57 +3,78 @@
 
 declare(strict_types=1);
 
-if (version_compare('8.4.0', PHP_VERSION, '>')) {
-    fwrite(
-        STDERR,
-        sprintf(
-            'This version of PHPCPD requires PHP 8.4 (or later).' . PHP_EOL .
-            'You are using PHP %s%s.' . PHP_EOL,
-            PHP_VERSION,
-            defined('PHP_BINARY') ? ' (' . PHP_BINARY . ')' : ''
-        )
-    );
+use Systemsdk\PhpCPD\Cli\Application;
 
-    die(1);
+$stderr = defined('STDERR') ? STDERR : @fopen('php://stderr', 'wb');
+
+/** @phpstan-ignore smaller.alwaysFalse */
+if (PHP_VERSION_ID < 80400) {
+    if (is_resource($stderr)) {
+        fwrite(
+            $stderr,
+            sprintf(
+                'This version of PHPCPD requires PHP 8.4 (or later).' . PHP_EOL .
+                'You are using PHP %s%s.' . PHP_EOL,
+                PHP_VERSION,
+                defined('PHP_BINARY') ? ' (' . PHP_BINARY . ')' : ''
+            )
+        );
+    }
+
+    exit(1);
 }
 
-if ($_SERVER['SCRIPT_NAME'] !== '-') {
-    $phar = (string)realpath($_SERVER['SCRIPT_NAME']);
-} else {
-    $files = get_included_files();
-    $phar = $files[0];
+foreach (['phar', 'dom', 'mbstring'] as $requiredExtension) {
+    if (!extension_loaded($requiredExtension)) {
+        if (is_resource($stderr)) {
+            fwrite(
+                $stderr,
+                sprintf('PHPCPD requires the "ext-%s" PHP extension.' . PHP_EOL, $requiredExtension)
+            );
+        }
+
+        exit(1);
+    }
 }
 
-define('__PHPCPD_PHAR__', str_replace(DIRECTORY_SEPARATOR, '/', $phar));
+try {
+    @Phar::mapPhar('___PHAR___');
+} catch (PharException $exception) {
+    if (is_resource($stderr)) {
+        fwrite($stderr, 'Cannot open PHAR archive: ' . $exception->getMessage() . PHP_EOL);
+    }
+
+    exit(1);
+}
+
+unset($stderr, $requiredExtension);
+
 const __PHPCPD_PHAR_ROOT__ = 'phar://___PHAR___';
 
 spl_autoload_register(
-  static function ($class)
-  {
-      static $classes = NULL;
+    static function (string $class): void {
+        static $classes = null;
 
-      if ($classes === NULL) {
-          $classes = [
-            ___CLASSLIST___,
-          ];
-      }
+        if ($classes === null) {
+            $classes = [
+                ___CLASSLIST___,
+            ];
+        }
 
-      $class = strtolower($class);
+        $class = strtolower($class);
 
-      /** @var array<string, string> $classes */
-      if (isset($classes[$class])) {
-          require 'phar://___PHAR___' . $classes[$class];
-      }
-  }
+        /** @var array<string, string> $classes */
+        if (isset($classes[$class])) {
+            require __PHPCPD_PHAR_ROOT__ . $classes[$class];
+        }
+    }
 );
 
-Phar::mapPhar('___PHAR___');
+$rawArgv = $argv ?? $_SERVER['argv'] ?? [];
+$cliArgv = is_array($rawArgv) ? array_values(array_map('strval', array_filter($rawArgv, 'is_scalar'))) : [];
+unset($rawArgv);
 
-if (isset($_SERVER['argv'][1]) && $_SERVER['argv'][1] === '--manifest') {
-    print file_get_contents(__PHPCPD_PHAR_ROOT__ . '/manifest.txt');
-    exit;
-}
-
-exit(new \Systemsdk\PhpCPD\Cli\Application()->run($_SERVER['argv']));
+$application = new Application();
+exit($application->run($cliArgv));
 
 __HALT_COMPILER();

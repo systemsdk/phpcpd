@@ -7,9 +7,11 @@ namespace Systemsdk\PhpCPD;
 use Countable;
 use IteratorAggregate;
 
+use function array_shift;
 use function count;
 use function max;
 use function sprintf;
+use function usort;
 
 final class CodeCloneMap implements Countable, IteratorAggregate
 {
@@ -44,13 +46,14 @@ final class CodeCloneMap implements Countable, IteratorAggregate
             return;
         }
 
-        $id = $clone->id();
+        // Clones with the same group key are copies of the same code: merge them into one clone
+        $key = $clone->groupKey();
 
-        if (!isset($this->clonesById[$id])) {
+        if (!isset($this->clonesById[$key])) {
             $this->clones[] = $clone;
-            $this->clonesById[$id] = $clone;
+            $this->clonesById[$key] = $clone;
         } else {
-            $existClone = $this->clonesById[$id];
+            $existClone = $this->clonesById[$key];
 
             foreach ($clone->files() as $file) {
                 $existClone->add($file);
@@ -130,7 +133,15 @@ final class CodeCloneMap implements Countable, IteratorAggregate
             return 0.0;
         }
 
-        return $this->numberOfDuplicatedLines() / $count;
+        // Average size of one clone (the same measure as largestSize()). numberOfDuplicatedLines() can not be
+        // used here: it counts the lines of every additional copy, so the "average" could exceed the largest clone.
+        $totalSize = 0;
+
+        foreach ($this->clones as $clone) {
+            $totalSize += $clone->numberOfLines();
+        }
+
+        return $totalSize / $count;
     }
 
     public function largestSize(): int
@@ -166,6 +177,7 @@ final class CodeCloneMap implements Countable, IteratorAggregate
 
         /** @var array<string, array<int, array{start: int, end: int}>> $coveredRanges */
         $coveredRanges = [];
+        /** @var array<int, CodeClone> $validClones */
         $validClones = [];
         $validClonesById = [];
         $newNumberOfDuplicatedLines = 0;
@@ -174,6 +186,7 @@ final class CodeCloneMap implements Countable, IteratorAggregate
 
         foreach ($this->clones as $clone) {
             $validFilesInClone = [];
+            $coveredFilesInClone = [];
 
             // 2. Check each file individually for overlaps
             foreach ($clone->files() as $file) {
@@ -185,7 +198,22 @@ final class CodeCloneMap implements Countable, IteratorAggregate
                     $end = $file->endLine();
 
                     foreach ($coveredRanges[$name] as $range) {
-                        if ($start < $range['end'] && $end > $range['start']) {
+                        if ($start >= $range['end'] || $end <= $range['start']) {
+                            continue;
+                        }
+
+                        // Ranges are end-exclusive (end = last line + 1). Ranges that only touch in one boundary
+                        // line (the last line of one range is the first line of the other, neither contains the
+                        // other) are not an overlap: one clone may end and the next one start on the same line
+                        // (e.g. "} foreach (...)"), otherwise the whole next clone would be lost.
+                        $touchesStart = $start < $range['start']
+                            && $end - 1 === $range['start']
+                            && $end < $range['end'];
+                        $touchesEnd = $range['start'] < $start
+                            && $start === $range['end'] - 1
+                            && $range['end'] < $end;
+
+                        if (!$touchesStart && !$touchesEnd) {
                             $overlap = true;
                             break;
                         }
@@ -195,19 +223,31 @@ final class CodeCloneMap implements Countable, IteratorAggregate
                 // 3. Keep the file only if its lines are not already covered by a larger clone
                 if (!$overlap) {
                     $validFilesInClone[] = $file;
+                } else {
+                    $coveredFilesInClone[] = $file;
                 }
+            }
+
+            // 3a. A single uncovered occurrence is still a real duplicate (e.g. a third copy of code whose other
+            // copies are already reported by a larger clone). Keep it, paired with one already covered occurrence
+            // as a reference, so that it is not lost. Only the uncovered occurrence adds duplicated lines.
+            if (count($validFilesInClone) === 1 && $coveredFilesInClone !== []) {
+                $validFilesInClone[] = $coveredFilesInClone[0];
             }
 
             // 4. If at least 2 files survive the overlap check, we can form a valid clone
             if (count($validFilesInClone) >= 2) {
                 $firstFile = array_shift($validFilesInClone);
                 $secondFile = array_shift($validFilesInClone);
+                $firstFileLines = $firstFile->endLine() - $firstFile->startLine();
+                $newNumberOfLines = $firstFileLines > 0 ? $firstFileLines : $clone->numberOfLines();
 
                 $newClone = new CodeClone(
                     $firstFile,
                     $secondFile,
-                    $clone->numberOfLines(),
-                    $clone->numberOfTokens()
+                    $newNumberOfLines,
+                    $clone->numberOfTokens(),
+                    $clone->groupKey()
                 );
 
                 foreach ($validFilesInClone as $remainingFile) {
@@ -215,7 +255,7 @@ final class CodeCloneMap implements Countable, IteratorAggregate
                 }
 
                 $validClones[] = $newClone;
-                $validClonesById[$newClone->id()] = $newClone;
+                $validClonesById[$newClone->groupKey()] = $newClone;
 
                 $newNumberOfDuplicatedLines += $newClone->numberOfLines() * (count($newClone->files()) - 1);
                 $newLargestCloneSize = max($newLargestCloneSize, $newClone->numberOfLines());
@@ -229,6 +269,15 @@ final class CodeCloneMap implements Countable, IteratorAggregate
                     ];
                 }
             }
+        }
+
+        if (count($validClones) > 1) {
+            usort(
+                $validClones,
+                static function (CodeClone $a, CodeClone $b): int {
+                    return $b->numberOfLines() <=> $a->numberOfLines();
+                }
+            );
         }
 
         // 5. Overwrite current state with the filtered data

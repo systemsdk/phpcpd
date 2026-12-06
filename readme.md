@@ -5,7 +5,7 @@ An enterprise-grade static analysis tool for detecting code duplication in moder
 
 Optimized for modern workflows, this tool provides seamless integration with CI/CD pipelines, GitHub Code Scanning (SARIF), and enterprise reporting systems.
 
-Note: This repository is an actively maintained, heavily upgraded continuation of the abandoned [sebastianbergmann/phpcpd](https://github.com/sebastianbergmann/phpcpd). It has been re-architected to meet the strict demands of enterprise environments and modern PHP 8.4+ standards.
+Note: This repository is an actively maintained, heavily upgraded continuation of the abandoned [sebastianbergmann/phpcpd](https://github.com/sebastianbergmann/phpcpd). It has been re-architected with a **zero-dependency runtime** to meet the strict demands of enterprise environments and modern PHP 8.4+ standards.
 
 [![PHP Copy/Paste Detector](https://github.com/systemsdk/phpcpd/actions/workflows/ci.yml/badge.svg)](https://github.com/systemsdk/phpcpd/actions/workflows/ci.yml)
 [![Coverage Status](https://coveralls.io/repos/github/systemsdk/phpcpd/badge.svg)](https://coveralls.io/github/systemsdk/phpcpd)
@@ -16,6 +16,7 @@ Note: This repository is an actively maintained, heavily upgraded continuation o
 ## Requirements
 
 * **PHP 8.4** or later
+* Standard PHP extensions: `ext-dom` and `ext-mbstring` (enabled by default in standard PHP installations)
 
 ## Installation
 
@@ -23,21 +24,27 @@ Note: This repository is an actively maintained, heavily upgraded continuation o
 The preferred method to install `phpcpd` is as a development-time dependency using [Composer](https://getcomposer.org/):
 
 ```bash
-composer require --dev systemsdk/phpcpd 
+composer require --dev systemsdk/phpcpd
 ```
 
 ### Standalone PHAR (Manual Installation)
-If you prefer not to manage this tool via Composer, you can download the standalone [PHP Archive (PHAR)](https://php.net/phar), which bundles all necessary dependencies into a single file.
+If you prefer not to manage this tool via Composer, you can download the standalone [PHP Archive (PHAR)](https://php.net/phar) — a self-contained, zero-dependency executable archive.
 
-1. Download the latest phpcpd.phar from the [Releases page](https://github.com/systemsdk/phpcpd/tree/master/releases).
-2. Make the file executable and place it either in your project root (e.g., `./phpcpd.phar`) or move it to your system's global binaries directory.
+1. Download the latest `phpcpd.phar` (or `phpcpd-latest.phar`) from the [Releases page](https://github.com/systemsdk/phpcpd/tree/master/releases).
+2. Make the archive executable and keep it in your project root or move it into your global `$PATH`:
 
-You can now run it locally (`./phpcpd.phar`) or globally (`phpcpd`), depending on your preference.
+```bash
+chmod +x phpcpd.phar
+# Run locally:
+./phpcpd.phar --version
+# Or install globally:
+sudo mv phpcpd.phar /usr/local/bin/phpcpd
+```
 
 ## Usage example
 ```bash
 $ ./vendor/bin/phpcpd --fuzzy --verbose src tests
-Copy/Paste Detector 9.2.0
+Copy/Paste Detector 9.3.0
  458/458 [==============================>] 100% Loading & Processing
 Found 1 code clones with 17 duplicated lines in 1 files:
 
@@ -70,22 +77,64 @@ Average code clone size is 17 lines, the largest code clone has 17 lines
 Time: 00:00.373, Memory: 10.00 MB
 ```
 
-Note: If you installed the tool manually via the standalone PHAR archive, you can run it using:
+### Selecting Targets (Directories, Individual Files, and Globs)
+`phpcpd` accepts any combination of directories, individual file paths, and wildcard (`*`, `**`) patterns as scan targets:
+
 ```bash
+# Scan multiple directories
+./vendor/bin/phpcpd src tests
+
+# Scan specific individual files directly
+./vendor/bin/phpcpd src/Service/OrderService.php src/Service/InvoiceService.php
+
+# Mix directories and individual files
+./vendor/bin/phpcpd src config/routes.php bootstrap/app.php
+
+# Scan using wildcards (*) and recursive globstar (**) patterns
+# Tip: Quote glob patterns so phpcpd expands '**' consistently across all shells
+./vendor/bin/phpcpd "src/**/Controller/*.php" "modules/*/Application"
+
+# Scan additional file extensions alongside .php
+./vendor/bin/phpcpd --suffix .php --suffix .inc --suffix .module src
+
+# Run via the standalone PHAR archive
 php phpcpd.phar --fuzzy --verbose src tests
 ```
 
 ## Configuration
-Instead of passing multiple arguments via the command line, `phpcpd` supports a fluent configuration builder. This allows you to define your analysis rules cleanly, keep your CI/CD pipelines readable, and easily version-control your settings.
+Instead of passing multiple arguments via the command line, `phpcpd` supports a fluent PHP configuration builder. This allows you to define your analysis rules cleanly, keep your CI/CD pipelines readable, and version-control your settings.
 
 To set up your configuration:
 
-1. Copy the [`phpcpd.config.php.dist`](https://github.com/systemsdk/phpcpd/blob/master/phpcpd.config.php.dist) template from our GitHub repository.
-2. Place it in the root directory of your project.
-3. Rename the file to `phpcpd.config.php`.
-4. Open the file and adjust the parameters (such as directories, algorithms, thresholds, and reporting formats) to suit your project's needs.
+1. Copy the [`phpcpd.config.php.dist`](https://github.com/systemsdk/phpcpd/blob/master/phpcpd.config.php.dist) template into the root directory of your project as `phpcpd.config.php`.
+2. Adjust the target paths, algorithms, thresholds, exclusions, and report formats to suit your project:
 
-By default, running `./vendor/bin/phpcpd` (or `phpcpd` globally) will automatically locate and apply this configuration. Any arguments passed via the command line will override the settings defined in the configuration file.
+```php
+<?php
+
+declare(strict_types=1);
+
+use Systemsdk\PhpCPD\Config\Config;
+
+return Config::make()
+    ->withDirectories(['src', 'tests', 'config/routes.php'])
+    ->withSuffixes(['.php'])
+    ->exclude([
+        'vendor',
+        'tests/Fixtures',
+    ])
+    ->withMinLines(5)
+    ->withMinTokens(100)
+    ->useRabinKarpAlgorithm()
+    ->withFuzzy(true);
+```
+
+By default, running `./vendor/bin/phpcpd` (with no arguments) automatically locates `phpcpd.config.php` in the current working directory.
+
+**CLI Override Rules:**
+* **Scan targets:** Passing directories or files on the CLI replaces `->withDirectories([...])` for that run.
+* **Single-value options** (such as `--min-lines`, `--algorithm`, `--max-percentage`, or `--log-sarif`): CLI values override the configuration file.
+* **Repeatable options** (`--exclude` and `--suffix`): CLI values are appended to the list configured in `phpcpd.config.php`.
 
 ## Suppressing False Positives
 You can tell PHPCPD to ignore specific parts of your code using the `#[SuppressCpd]` attribute. This is particularly useful for generated code, large arrays, or boilerplate methods where duplication is intentional or unavoidable.
@@ -119,7 +168,7 @@ function globalHelperFunction() {
 }
 ```
 
-Note: For transparency and enterprise auditing, phpcpd tracks all suppressed clones. The total number of suppressed instances and lines is printed in the CLI output and included in the JSON and HTML reports.
+Note: For transparency and enterprise auditing, `phpcpd` tracks all suppressed clones. The total number of suppressed instances and lines is printed in the CLI output and recorded in the PMD-CPD XML (HTML) and JSON reports.
 
 ## Advanced Suffix Tree Engine
 
@@ -132,6 +181,11 @@ Unlike traditional sliding-window approaches, the Suffix Tree builds a global gr
 * **O(N) "Fast Path" for Exact Matches:** When running with `--edit-distance=0`, the engine completely bypasses heavy O(N²) Levenshtein distance matrices. It uses direct token-by-token comparison, delivering a 90%+ speedup on highly dense mathematical files.
 * **Early Scanning Cutoff:** The tree traversal is mathematically constrained by your `--min-tokens` limit. If a branch has fewer remaining tokens than the required minimum, the engine immediately halts the evaluation, reducing execution time by up to 40% even during deep fuzzy analysis.
 * **Character-Level Precision:** Single-character primitive tokens (like `+`, `*`, `=`, `{`) are strictly captured via their ASCII values. This guarantees flawless structural comparison and eliminates false positives between methods that share the same skeleton but use different logic or math.
+
+**Overlapping clones (both algorithms):** Before the report is printed, clones are filtered from the largest to the smallest, and a copy whose lines are already covered by a larger reported clone is dropped, so the same code is not reported twice. Line ranges are end-exclusive (`3-27 (24 lines)` means lines 3–26). Two clones that only share one boundary line (one ends and the next one starts on the same line, e.g. `} foreach (...) {`) are both kept. Known limitations:
+* A smaller clone that partially overlaps a larger one is not trimmed, it is dropped as a whole. Its few extra lines are not reported (e.g. the tail of an approximate clone found with `--edit-distance`), unless only one of its copies is uncovered: such a copy is still reported, paired with an already reported copy.
+* Filtering is greedy, so reporting one clone can in rare cases hide a smaller overlapping one.
+* With `--edit-distance > 0`, an approximate clone may end inside the first statement of the following code (the allowed edits are spent on it), so two copies of a repeated block in the same file can share one line.
 
 ## HTML Report
 `phpcpd` supports generating visual HTML reports for easier analysis of duplicated code. To utilize this feature, you must have the [Xalan](https://xalan.apache.org/) XSLT processor installed on your local machine or within your Docker environment.
@@ -190,62 +244,100 @@ jobs:
 ```
 
 ## Excluding Files and Directories (Exact Segment Matching)
-The `--exclude` logic has been completely overhauled to fix long-standing upstream issues (such as [Issue #202](https://github.com/sebastianbergmann/phpcpd/issues/202)).
+`phpcpd` features a native, zero-dependency file finder built around **exact path segment matching** and **early directory pruning** (solving long-standing upstream issues such as [Issue #202](https://github.com/sebastianbergmann/phpcpd/issues/202)):
 
-It now uses **exact path segment matching**. This means excluding a directory named `vendor` will safely ignore the `vendor/` folder, but will **not** accidentally exclude a folder named `vendor2/`. You can reliably ignore specific directories, nested paths, or individual files.
+* **No Substring False Positives:** Excluding `vendor` safely ignores any `vendor/` directory, without accidentally excluding sibling directories named `vendor2/` or `my-vendor/`.
+* **Early Directory Pruning (Zero Wasted I/O):** Excluded directories are pruned **during directory traversal** before `phpcpd` descends into them — files inside ignored folders (such as `vendor` or `var/cache`) are never opened or read into memory.
+* **Automatic Hidden Directory Skipping:** Dot-prefixed subdirectories (such as `.git`, `.idea`, and `.phpunit.cache`) inside scanned roots are skipped automatically without needing `--exclude`.
+* **Wildcard & Globstar (`*`, `?`, `**`) Support:** In addition to exact path segments, exclusions also accept wildcard and recursive `**` glob patterns.
+* **Cross-Platform Path Normalization:** Leading `./`, trailing slashes (`vendor/`), Windows backslashes (`App\Legacy`), symlinks, and absolute paths (`/var/www/app/storage`) are normalized automatically.
 
 ### Using the CLI
-Pass the `--exclude` flag for each specific path segment you want to ignore:
+Pass `--exclude <path>` (or `--exclude=<path>`) as many times as needed to exclude directories, nested sub-paths, individual files, or glob patterns:
 
 ```bash
-./vendor/bin/phpcpd --exclude vendor --exclude tests/Fixtures src tests
+# 1. Exclude single or multiple directories (both space and '=' syntax are supported)
+./vendor/bin/phpcpd --exclude vendor --exclude var src tests
+./vendor/bin/phpcpd --exclude=vendor --exclude=var src tests
+
+# 2. Exact segment matching (prevents accidental substring collisions)
+# Ignores 'src/Vendor/', while still scanning 'src/Vendor2/' and 'src/VendorPortal/'
+./vendor/bin/phpcpd --exclude Vendor src
+
+# 3. Exclude specific nested directory paths
+# Ignores 'tests/Fixtures' and 'app/Legacy/Migrations', while scanning the rest of 'tests' and 'app'
+./vendor/bin/phpcpd --exclude tests/Fixtures --exclude app/Legacy/Migrations app tests
+
+# 4. Exclude individual files (by relative path or exact filename)
+# Excludes 'src/Kernel.php' specifically, plus any 'autoload_static.php' file anywhere in the tree
+./vendor/bin/phpcpd --exclude src/Kernel.php --exclude autoload_static.php src
+
+# 5. Exclude using wildcards (*) and recursive globstar (**) patterns
+# Tip: Always quote wildcard patterns so phpcpd expands them instead of your shell
+./vendor/bin/phpcpd --exclude "modules/*/Tests" --exclude "src/**/Generated" modules src
+
+# 6. Full CI/CD pipeline example combining targets, exclusions, thresholds, and SARIF output
+./vendor/bin/phpcpd \
+    --fuzzy \
+    --min-lines=5 \
+    --min-tokens=100 \
+    --exclude=vendor \
+    --exclude="src/**/Fixtures" \
+    --exclude=src/Legacy/GeneratedClient.php \
+    --log-sarif=reports/phpcpd/phpcpd-report.sarif \
+    src config/routes.php
 ```
 
-Note: In this example, the engine will scan `src` and `tests`, but will completely ignore the `vendor` directory and anything inside `tests/Fixtures`.
-
 ### Using `phpcpd.config.php`
-For a more permanent setup, pass an array of paths or substrings to the exclude() method in your configuration builder:
+For a permanent, version-controlled setup, pass an array of exact path segments, relative/absolute paths, or glob patterns to `->exclude([...])` in your `phpcpd.config.php`:
+
 ```php
 // ...
-    // Exact path segments or file names to exclude from analysis
-->exclude([
-    'vendor',                      // Excludes any directory exactly named "vendor"
-    'tests/Fixtures',              // Excludes specific nested directories
-    'src/Legacy/Generated.php'     // Excludes a specific file
-])
+    ->exclude([
+        'vendor',                      // Excludes any directory segment named "vendor" (keeps "vendor2")
+        'tests/Fixtures',              // Excludes a specific nested directory sequence
+        'src/Legacy/Generated.php',    // Excludes a specific file by relative path
+        'autoload_static.php',         // Excludes any file with this exact name in any subdirectory
+        'modules/*/Tests',             // Excludes directories matching a wildcard pattern
+        'src/**/Generated',            // Excludes directories at any depth matching a globstar pattern
+    ])
 // ...
 ```
 
 ## Command-Line Options
-You can customize the behavior of PHPCPD using the following command-line options.
+You can customize the behavior of `phpcpd` using the following command-line options. Options that accept values support both `--option <value>` and `--option=<value>` syntax, and `--` can be used to stop option parsing.
+
 ```bash
+Usage:
+  phpcpd [options] <directory|file>...
+
 Options for selecting files:
---suffix <suffix>   Include files with names ending on <suffix> (default: .php; can be given multiple times)
---exclude <path>    Exclude files with <path> in their path (can be given multiple times)
+  --suffix <suffix>   Include files with names ending on <suffix> (default: .php; can be given multiple times)
+  --exclude <path>    Exclude files/directories matching exact path segment or glob <path> (can be given multiple times)
 
 Options for analysing files:
---algorithm <name>  Select which algorithm to use ('rabin-karp' (default) or 'suffix-tree')
---fuzzy             Fuzz variable names
---min-lines <N>     Minimum number of identical lines (default: 5)
---min-tokens <N>    Minimum number of identical tokens (default: 100)
---edit-distance <N> Distance in number of edits between two clones (only for suffix-tree; default: 0)
---head-equality <N> Minimum equality at start of clone (only for suffix-tree; default: 30)
---verbose           Print results details
---quiet             Disable all output except file logs and error messages
---ignore-no-files   Return a success exit code if no files were found
+  --algorithm <name>  Select which algorithm to use ('rabin-karp' (default) or 'suffix-tree')
+  --fuzzy             Fuzz variable names
+  --min-lines <N>     Minimum number of identical lines (default: 5)
+  --min-tokens <N>    Minimum number of identical tokens (default: 100)
+  --edit-distance <N> Distance in number of edits between two clones (only for suffix-tree; default: 0)
+  --head-equality <N> Minimum equality at start of clone (only for suffix-tree; default: 30)
+  --verbose           Print results details
+  --quiet             Disable all output except file logs and error messages
+  --ignore-no-files   Return a success exit code if no files were found
 
 Options for CI/CD:
---max-percentage <N>         Fail only if the percentage of duplicated lines exceeds this threshold (default: 0.0)
---ignore-violations-on-exit  Always exit with 0, regardless of violations found
+  --max-percentage <N>         Fail only if the percentage of duplicated lines exceeds this threshold (default: 0.0)
+  --ignore-violations-on-exit  Always exit with 0, regardless of violations found
 
 Options for report generation:
---log-pmd <file>    Write log in PMD-CPD XML format to <file>
---log-json <file>   Write log in JSON format to <file>
---log-sarif <file>  Write log in SARIF 2.1.0 format to <file>
+  --log-pmd <file>    Write log in PMD-CPD XML format to <file>
+  --log-json <file>   Write log in JSON format to <file>
+  --log-sarif <file>  Write log in SARIF 2.1.0 format to <file>
 
 General options:
---version           Display version
---help              Display help
+  -v, --version       Display version
+  -h, --help          Display help
 ```
 
 ## Additional Guidelines

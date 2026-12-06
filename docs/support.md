@@ -118,10 +118,6 @@ make logs
 Note: For a complete list of all available commands, please inspect the `Makefile` directly or run `make help`.
 
 ## Architecture & packages
-* [cli-parser](https://packagist.org/packages/sebastian/cli-parser)
-* [version](https://packagist.org/packages/sebastian/version)
-* [php-file-iterator](https://packagist.org/packages/phpunit/php-file-iterator)
-* [php-timer](https://packagist.org/packages/phpunit/php-timer)
 * [phpunit](https://packagist.org/packages/phpunit/phpunit)
 * [composer-bin-plugin](https://packagist.org/packages/bamarni/composer-bin-plugin)
 * [security-advisories](https://packagist.org/packages/roave/security-advisories)

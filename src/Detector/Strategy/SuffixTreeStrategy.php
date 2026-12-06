@@ -20,6 +20,7 @@ use function count;
 use function file_get_contents;
 use function is_array;
 use function ord;
+use function substr_count;
 use function token_get_all;
 use function uniqid;
 
@@ -58,17 +59,20 @@ final class SuffixTreeStrategy extends AbstractStrategy
 
     public function processFile(string $file, CodeCloneMap $result): void
     {
-        $suppressedRanges = $this->guard->getSuppressedRanges($file);
+        $content = (string)file_get_contents($file);
+        $suppressedRanges = $this->guard->getSuppressedRanges($file, $content);
         $hasSuppressed = $suppressedRanges !== [];
 
         foreach ($suppressedRanges as $range) {
             $result->addSuppressed($range['end'] - $range['start'] + 1);
         }
-        $content = (string)file_get_contents($file);
         $tokens = token_get_all($content);
         $attributeDepth = 0;
         $wasSuppressed = false;
-        $lastTokenLine = 0; // FIX: Track line number for single-character tokens
+        // Line on which the next single-character token starts. token_get_all() reports the line only for
+        // array tokens, so it is the start line of the previous array token plus the newlines it contains
+        // (e.g. a T_WHITESPACE "\n    " before a "}" ends on the next line).
+        $lastTokenLine = 0;
 
         $result->addToNumberOfLines(substr_count($content, "\n"));
 
@@ -80,7 +84,7 @@ final class SuffixTreeStrategy extends AbstractStrategy
 
             if (is_array($token)) {
                 $tokenLine = (int)$token[2];
-                $lastTokenLine = $tokenLine; // FIX: Save the last known line number
+                $lastTokenLine = $tokenLine + substr_count($token[1], "\n");
 
                 // 1. Check for #[SuppressCpd] and insert a barrier wall
                 if ($hasSuppressed && $this->guard->isLineSuppressed($file, $tokenLine)) {
@@ -159,6 +163,16 @@ final class SuffixTreeStrategy extends AbstractStrategy
 
         if ($lastIndex >= 0 && $this->word[$lastIndex]->file === $file) {
             $this->fileEndPositions[$file] = $lastIndex;
+
+            if ($this->word[$lastIndex]->tokenCode !== -1) {
+                $this->word[] = new Token(
+                    -1,
+                    'T_EOF_BARRIER',
+                    $this->word[$lastIndex]->line,
+                    $file,
+                    uniqid('eof_', true)
+                );
+            }
         }
 
         $this->result = $result;
@@ -194,8 +208,7 @@ final class SuffixTreeStrategy extends AbstractStrategy
         }
 
         foreach ($cloneInfos as $cloneInfo) {
-            /** @var int[] $others */
-            $others = $cloneInfo->otherClones->extractFirstList();
+            $others = $cloneInfo->otherClones;
 
             // Get the exact boundaries of the Original (Head) with O(1) protection against out-of-bounds
             $cloneLength = $this->processCloneLength($cloneInfo->position, $cloneInfo->length, $cloneInfo->token->file);
@@ -205,12 +218,17 @@ final class SuffixTreeStrategy extends AbstractStrategy
             // If the clone size meets our limits
             if ($headLines >= $this->config->minLines()) {
                 // Add all copies to the result
-                for ($j = 0, $count = count($others); $j < $count; $j++) {
-                    $otherToken = $this->word[$others[$j]];
+                for ($j = 0, $count = $others->size(); $j < $count; $j++) {
+                    /** @var int $otherPosition */
+                    $otherPosition = $others->getFirst($j);
+                    /** @var int $otherLength */
+                    $otherLength = $others->getSecond($j);
+                    $otherToken = $this->word[$otherPosition];
 
-                    // Calculate exact boundaries for each copy
-                    $otherCloneLength = $this->processCloneLength($others[$j], $cloneLength, $otherToken->file);
-                    $otherLastToken = $this->getLastToken($others[$j], $otherCloneLength);
+                    // Calculate exact boundaries for each copy using its own token length:
+                    // with edit distance > 0 the copies may differ in length from the head.
+                    $otherCloneLength = $this->processCloneLength($otherPosition, $otherLength, $otherToken->file);
+                    $otherLastToken = $this->getLastToken($otherPosition, $otherCloneLength);
                     $otherLines = $otherLastToken->line + 1 - $otherToken->line;
 
                     /** @phpstan-ignore method.nonObject */
@@ -253,8 +271,8 @@ final class SuffixTreeStrategy extends AbstractStrategy
     private function getLastToken(int $position, int $cloneLength): AbstractToken
     {
         $lastToken = $this->word[$position + $cloneLength - 1];
-        // If we stumbled upon the Sentinel, rewind one step.
-        if ($lastToken instanceof Sentinel) {
+        // If we stumbled upon the Sentinel or a barrier token, rewind one step.
+        if ($lastToken instanceof Sentinel || $lastToken->tokenCode === -1) {
             $lastToken = $this->word[$position + $cloneLength - 2];
         }
 

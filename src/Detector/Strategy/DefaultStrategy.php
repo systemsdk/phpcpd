@@ -9,16 +9,23 @@ use Systemsdk\PhpCPD\CodeCloneFile;
 use Systemsdk\PhpCPD\CodeCloneMap;
 use Systemsdk\PhpCPD\Exceptions\ProcessingResultException;
 
+use function array_key_first;
 use function array_keys;
 use function count;
 use function crc32;
 use function file_get_contents;
+use function intdiv;
 use function is_array;
+use function is_int;
+use function min;
 use function ord;
 use function pack;
+use function strlen;
+use function substr;
 use function substr_count;
 use function token_get_all;
 use function uniqid;
+use function unpack;
 
 use const T_ATTRIBUTE;
 use const T_VARIABLE;
@@ -36,22 +43,42 @@ use const T_VARIABLE;
 final class DefaultStrategy extends AbstractStrategy
 {
     /**
-     * @var array<string, array{0: string, 1: int}>
+     * Window hash => [file, real start line, token index] of the first occurrence of this window.
+     *
+     * @var array<string, array{0: string, 1: int, 2: int}>
      */
     private array $hashes = [];
+
+    /**
+     * File => real (physical) start line of every hashed token, packed as unsigned 32-bit big endian integers
+     * (4 bytes per token, much less memory than a PHP array). It is needed to calculate the end line of the
+     * first occurrence of a clone from its own tokens: the same tokens can span a different number of lines
+     * in another file (multi-line attributes, comments, formatting).
+     *
+     * @var array<string, string>
+     */
+    private array $tokenRealLines = [];
+
+    /**
+     * File => normalized hash of every hashed token, packed the same way. It is used to check that a run of
+     * matching windows really continues the same first occurrence (consecutive windows may match different places).
+     *
+     * @var array<string, string>
+     */
+    private array $tokenHashes = [];
 
     /**
      * @throws ProcessingResultException
      */
     public function processFile(string $file, CodeCloneMap $result): void
     {
-        $suppressedRanges = $this->guard->getSuppressedRanges($file);
+        $buffer = (string)file_get_contents($file);
+        $suppressedRanges = $this->guard->getSuppressedRanges($file, $buffer);
         $hasSuppressed = $suppressedRanges !== [];
 
         foreach ($suppressedRanges as $range) {
             $result->addSuppressed($range['end'] - $range['start'] + 1);
         }
-        $buffer = (string)file_get_contents($file);
         /** @var array<int, int> $currentTokenPositions */
         $currentTokenPositions = [];
         /** @var array<int, int> $currentTokenRealPositions */
@@ -63,9 +90,11 @@ final class DefaultStrategy extends AbstractStrategy
         $tokens = token_get_all($buffer);
         $tokenNr = 0;
         $lastTokenLine = 0;
+        // Line on which the next single-character token starts. token_get_all() reports the line only for
+        // array tokens, so it is the start line of the previous array token plus the newlines it contains
+        // (e.g. a T_WHITESPACE "\n    " before a "}" ends on the next line).
+        $nextCharLine = 0;
         $attributeDepth = 0;
-        $firstHash = '';
-        $firstToken = 0;
         $wasSuppressed = false;
 
         $result->addToNumberOfLines(substr_count($buffer, "\n"));
@@ -78,6 +107,7 @@ final class DefaultStrategy extends AbstractStrategy
 
             if (is_array($token)) {
                 $tokenLine = (int)$token[2];
+                $nextCharLine = $tokenLine + substr_count($token[1], "\n");
 
                 // If the current line is protected by #[SuppressCpd]
                 if ($hasSuppressed && $this->guard->isLineSuppressed($file, $tokenLine)) {
@@ -135,9 +165,11 @@ final class DefaultStrategy extends AbstractStrategy
                 $lastTokenLine = $tokenLine;
             } else {
                 // 4. Handle single-character string tokens (e.g., '+', '*', '{', '[')
-                $tokenLine = $lastTokenLine > 0 ? $lastTokenLine : 1;
+                $tokenLine = $nextCharLine > 0 ? $nextCharLine : 1;
 
                 if ($hasSuppressed && $this->guard->isLineSuppressed($file, $tokenLine)) {
+                    $lastTokenLine = $tokenLine;
+
                     continue;
                 }
 
@@ -149,11 +181,14 @@ final class DefaultStrategy extends AbstractStrategy
                         $attributeDepth--;
                     }
                 } else {
-                    // FIX: Add single-character operators to the token stream for Rabin-Karp hashing
+                    // FIX: Add single-character operators to the token stream for Rabin-Karp hashing.
+                    // The logical position advances the same way as for array tokens, so a "}" that
+                    // starts a new line moves the clone end to that line.
                     if ($tokenNr === 0) {
                         $currentTokenPositions[$tokenNr] = 0;
                     } else {
-                        $currentTokenPositions[$tokenNr] = $currentTokenPositions[$tokenNr - 1];
+                        $currentTokenPositions[$tokenNr] = $currentTokenPositions[$tokenNr - 1] + $tokenLine
+                            - $lastTokenLine;
                     }
 
                     $currentTokenRealPositions[$tokenNr++] = $tokenLine;
@@ -161,6 +196,8 @@ final class DefaultStrategy extends AbstractStrategy
                     // Use the ASCII value of the character as its token type
                     $tokenHashes[] = (crc32($token) ^ (ord($token) & 255)) & 0x7FFFFFFF;
                 }
+
+                $lastTokenLine = $tokenLine;
             }
         }
 
@@ -170,6 +207,10 @@ final class DefaultStrategy extends AbstractStrategy
         if ($count < $minTokens) {
             return;
         }
+
+        // Registered before hashing, so that a clone whose first occurrence is in this same file can use it too
+        $this->tokenRealLines[$file] = pack('N*', ...$currentTokenRealPositions);
+        $this->tokenHashes[$file] = pack('N*', ...$tokenHashes);
 
         // ---------------------------------------------------------
         // DOUBLE POLYNOMIAL ROLLING HASH SETUP (O(1) sliding window)
@@ -195,44 +236,30 @@ final class DefaultStrategy extends AbstractStrategy
             $hash2 = (($hash2 * $base2) % $mod2 + ($tokenHashes[$i] % $mod2)) % $mod2;
         }
 
-        $firstLine = 0;
-        $firstRealLine = 0;
-        $found = false;
+        // Window start token => window hash for every window of the current run of matching windows
+        /** @var array<int, string> $runHashes */
+        $runHashes = [];
         $tokenNr = 0;
 
         while ($tokenNr <= $count - $minTokens) {
-            $line = $currentTokenPositions[$tokenNr];
-            $realLine = $currentTokenRealPositions[$tokenNr];
-
             $hash = pack('NN', $hash1, $hash2);
 
             if (isset($this->hashes[$hash])) {
-                $found = true;
-
-                if ($firstLine === 0) {
-                    $firstLine = $line;
-                    $firstRealLine = $realLine;
-                    $firstHash = $hash;
-                    $firstToken = $tokenNr;
-                }
+                $runHashes[$tokenNr] = $hash;
             } else {
-                if ($found) {
+                if ($runHashes !== []) {
                     $this->processResult(
                         $result,
-                        $firstHash,
+                        $runHashes,
                         $tokenNr,
                         $currentTokenPositions,
                         $currentTokenRealPositions,
-                        $firstLine,
-                        $firstRealLine,
-                        $file,
-                        $firstToken
+                        $file
                     );
-                    $found = false;
-                    $firstLine = 0;
+                    $runHashes = [];
                 }
 
-                $this->hashes[$hash] = [$file, $realLine];
+                $this->hashes[$hash] = [$file, $currentTokenRealPositions[$tokenNr], $tokenNr];
             }
 
             // ROLLING THE HASH: O(1) update for the next iteration
@@ -262,19 +289,163 @@ final class DefaultStrategy extends AbstractStrategy
             $tokenNr++;
         }
 
-        if ($found) {
+        if ($runHashes !== []) {
             $this->processResult(
                 $result,
-                $firstHash,
+                $runHashes,
                 $tokenNr,
                 $currentTokenPositions,
                 $currentTokenRealPositions,
-                $firstLine,
-                $firstRealLine,
-                $file,
-                $firstToken
+                $file
             );
         }
+    }
+
+    /**
+     * Reports a run of consecutive matching windows that ends before the window $tokenNr.
+     *
+     * Every window of the run matches some earlier place, but not necessarily the same one: the run may continue
+     * with windows that match another place (e.g. the end of one method and the start of the next method exist
+     * together elsewhere). So the run is compared token by token with the first occurrence of its first window,
+     * and where they differ the rest of the run is re-anchored on the first occurrence of the window starting there.
+     * As a result both occurrences of every reported clone have exactly the same tokens, each with its own lines.
+     *
+     * @param array<int, string> $runHashes window start token => window hash, for every window of the run
+     * @param array<int, int> $currentTokenPositions
+     * @param array<int, int> $currentTokenRealPositions
+     *
+     * @throws ProcessingResultException
+     */
+    private function processResult(
+        CodeCloneMap $result,
+        array $runHashes,
+        int $tokenNr,
+        array $currentTokenPositions,
+        array $currentTokenRealPositions,
+        string $file
+    ): void {
+        $minTokens = $this->config->minTokens();
+        $lastWindow = $tokenNr - 1;
+        $lastToken = $lastWindow + $minTokens - 1;
+        $tokenHashes = $this->tokenHashes[$file];
+        $runStart = (int)array_key_first($runHashes);
+        $position = $runStart;
+        $extendBackward = false;
+
+        while ($position <= $lastWindow) {
+            [$fileA, $firstLineA, $firstTokenA] = $this->hashes[$runHashes[$position]];
+
+            if ($extendBackward) {
+                // The clone that covers the rest of the run starts with the window found for it, but the tokens
+                // before it can be equal to the tokens before its first occurrence too: start where they differ
+                $extendBackward = false;
+                $backward = self::commonSuffixLength(
+                    $this->tokenHashes[$fileA],
+                    $firstTokenA,
+                    $tokenHashes,
+                    $position,
+                    $position - $runStart
+                );
+
+                if ($backward > 0) {
+                    $position -= $backward;
+                    $firstTokenA -= $backward;
+                    $firstLineA = self::packedValue($this->tokenRealLines[$fileA], $firstTokenA);
+                }
+            }
+
+            $length = self::commonPrefixLength(
+                $this->tokenHashes[$fileA],
+                $firstTokenA,
+                $tokenHashes,
+                $position,
+                $lastToken + 1 - $position
+            );
+
+            if ($length < $minTokens) {
+                // Only possible on a hash collision: the window is not a real duplicate
+                $position++;
+
+                continue;
+            }
+
+            $this->addClone(
+                $result,
+                $file,
+                $position,
+                $position + $length - 1,
+                $fileA,
+                $firstLineA,
+                $firstTokenA,
+                $currentTokenPositions,
+                $currentTokenRealPositions
+            );
+
+            $end = $position + $length;
+
+            if ($end <= $lastWindow || $end > $lastToken) {
+                $position = $end;
+
+                continue;
+            }
+
+            // The rest of the run ($end..$lastToken) is duplicated too, but no window of the run starts there.
+            // Continue with the earliest window of the run whose first occurrence reaches beyond this clone,
+            // otherwise these tokens would be lost.
+            $position = $this->nextWindowReachingBeyond(
+                $runHashes,
+                $tokenHashes,
+                $position,
+                $end,
+                $lastWindow,
+                $lastToken,
+                $fileA,
+                $firstTokenA - $position
+            );
+            $extendBackward = true;
+        }
+    }
+
+    /**
+     * Returns the earliest window after $position whose first occurrence has at least $minTokens equal tokens and
+     * reaches beyond $end, or $lastWindow + 1 if there is none.
+     *
+     * @param array<int, string> $runHashes
+     */
+    private function nextWindowReachingBeyond(
+        array $runHashes,
+        string $tokenHashes,
+        int $position,
+        int $end,
+        int $lastWindow,
+        int $lastToken,
+        string $fileA,
+        int $shiftA
+    ): int {
+        $minTokens = $this->config->minTokens();
+
+        for ($window = $position + 1; $window <= $lastWindow; $window++) {
+            [$fileW, , $firstTokenW] = $this->hashes[$runHashes[$window]];
+
+            // Same first occurrence, only shifted: it ends at $end as well
+            if ($fileW === $fileA && $firstTokenW - $window === $shiftA) {
+                continue;
+            }
+
+            $length = self::commonPrefixLength(
+                $this->tokenHashes[$fileW],
+                $firstTokenW,
+                $tokenHashes,
+                $window,
+                $lastToken + 1 - $window
+            );
+
+            if ($length >= $minTokens && $window + $length > $end) {
+                return $window;
+            }
+        }
+
+        return $lastWindow + 1;
     }
 
     /**
@@ -283,33 +454,128 @@ final class DefaultStrategy extends AbstractStrategy
      *
      * @throws ProcessingResultException
      */
-    private function processResult(
+    private function addClone(
         CodeCloneMap $result,
-        string $firstHash,
-        int $tokenNr,
-        array $currentTokenPositions,
-        array $currentTokenRealPositions,
-        int $firstLine,
-        int $firstRealLine,
         string $file,
-        int $firstToken
+        int $firstToken,
+        int $lastToken,
+        string $fileA,
+        int $firstLineA,
+        int $firstTokenA,
+        array $currentTokenPositions,
+        array $currentTokenRealPositions
     ): void {
-        [$fileA, $firstLineA] = $this->hashes[$firstHash];
-        $lastToken = ($tokenNr - 1) + $this->config->minTokens() - 1;
-        $lastLine = $currentTokenPositions[$lastToken];
-        $lastRealLine = $currentTokenRealPositions[$lastToken];
-        $numLines = $lastLine + 1 - $firstLine;
-        $realNumLines = $lastRealLine + 1 - $firstRealLine;
+        $firstRealLine = $currentTokenRealPositions[$firstToken];
+        // Logical lines (comments and suppressed code are not counted) are used for the --min-lines check
+        $numLines = $currentTokenPositions[$lastToken] + 1 - $currentTokenPositions[$firstToken];
 
-        if (($fileA !== $file || $firstLineA !== $firstRealLine) && $numLines >= $this->config->minLines()) {
-            $result->add(
-                new CodeClone(
-                    new CodeCloneFile($fileA, $firstLineA, $firstLineA + $realNumLines),
-                    new CodeCloneFile($file, $firstRealLine, $firstRealLine + $realNumLines),
-                    $realNumLines,
-                    $lastToken + 1 - $firstToken
-                )
-            );
+        if (($fileA === $file && $firstLineA === $firstRealLine) || $numLines < $this->config->minLines()) {
+            return;
         }
+
+        // The first occurrence has the same tokens, but its own lines: the same tokens can span a different
+        // number of lines there (e.g. multi-line attributes, comments or other formatting between them).
+        $lastRealLineA = self::packedValue($this->tokenRealLines[$fileA], $firstTokenA + $lastToken - $firstToken);
+        $numberOfLinesA = $lastRealLineA + 1 - $firstLineA;
+
+        $result->add(
+            new CodeClone(
+                new CodeCloneFile($fileA, $firstLineA, $lastRealLineA + 1),
+                new CodeCloneFile($file, $firstRealLine, $currentTokenRealPositions[$lastToken] + 1),
+                $numberOfLinesA,
+                $lastToken + 1 - $firstToken,
+                // Only copies of exactly the same tokens of the first occurrence are copies of each other. The text of
+                // its lines is not enough: matches of different tokens can start and end on the same lines.
+                $fileA . ':' . $firstTokenA . ':' . ($lastToken + 1 - $firstToken)
+            )
+        );
+    }
+
+    /**
+     * Number of equal tokens at the given positions of two packed token sequences (4 bytes per token),
+     * at most $maxLength.
+     */
+    private static function commonPrefixLength(
+        string $tokensA,
+        int $positionA,
+        string $tokensB,
+        int $positionB,
+        int $maxLength
+    ): int {
+        $maxLength = min(
+            $maxLength,
+            intdiv(strlen($tokensA), 4) - $positionA,
+            intdiv(strlen($tokensB), 4) - $positionB
+        );
+
+        if ($maxLength <= 0) {
+            return 0;
+        }
+
+        // Usual case: the whole run continues the first occurrence (a single comparison)
+        if (substr($tokensA, $positionA * 4, $maxLength * 4) === substr($tokensB, $positionB * 4, $maxLength * 4)) {
+            return $maxLength;
+        }
+
+        // Binary search of the longest equal prefix: the first $low tokens are equal, the first $high are not
+        $low = 0;
+        $high = $maxLength;
+
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+
+            if (substr($tokensA, $positionA * 4, $middle * 4) === substr($tokensB, $positionB * 4, $middle * 4)) {
+                $low = $middle;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        return $low;
+    }
+
+    /**
+     * Number of equal tokens directly before the given positions of two packed token sequences (4 bytes per token),
+     * at most $maxLength.
+     */
+    private static function commonSuffixLength(
+        string $tokensA,
+        int $positionA,
+        string $tokensB,
+        int $positionB,
+        int $maxLength
+    ): int {
+        $maxLength = min($maxLength, $positionA, $positionB);
+
+        if ($maxLength <= 0) {
+            return 0;
+        }
+
+        // Binary search of the longest equal suffix: the last $low tokens are equal, the last $high are not
+        $low = 0;
+        $high = $maxLength + 1;
+
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+
+            if (
+                substr($tokensA, ($positionA - $middle) * 4, $middle * 4)
+                === substr($tokensB, ($positionB - $middle) * 4, $middle * 4)
+            ) {
+                $low = $middle;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        return $low;
+    }
+
+    private static function packedValue(string $packed, int $index): int
+    {
+        $values = unpack('N', $packed, $index * 4);
+        $value = is_array($values) ? ($values[1] ?? 0) : 0;
+
+        return is_int($value) ? $value : 0;
     }
 }

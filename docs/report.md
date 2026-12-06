@@ -38,10 +38,10 @@ Under the hood, `phpcpd` outputs the duplications in a structured `XML` format. 
 Here is an example of the generated XML output:
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<pmd-cpd xmlns="https://systemsdk.github.io/phpcpd/report" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" suppressedClones="11" suppressedLines="140" phpcpdVersion="9.2.0" timestamp="2026-10-11T13:11:49+00:00" version="1.0.0" xsi:schemaLocation="https://systemsdk.github.io/phpcpd/report https://systemsdk.github.io/phpcpd/report/phpcpd-report-v1_0_0.xsd">
-    <duplication lines="59" tokens="136" exact="false">
-        <file line="116" endline="175" path="/var/www/html/tests/Fixture/Math.php"/>
-        <file line="217" endline="276" path="/var/www/html/tests/Fixture/Math.php"/>
+<pmd-cpd xmlns="https://systemsdk.github.io/phpcpd/report" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" suppressedClones="6" suppressedLines="63" phpcpdVersion="9.3.0" timestamp="2026-12-05T15:11:49+00:00" version="1.0.0" xsi:schemaLocation="https://systemsdk.github.io/phpcpd/report https://systemsdk.github.io/phpcpd/report/phpcpd-report-v1_0_0.xsd">
+    <duplication lines="60" tokens="304" exact="false">
+        <file line="116" endline="176" path="/var/www/html/tests/Fixture/Math.php"/>
+        <file line="217" endline="277" path="/var/www/html/tests/Fixture/Math.php"/>
         <codefragment><![CDATA[    public function div($v1, $v2)
     {
         $v3 = $v1 / ($v2 + $v1);
@@ -101,6 +101,7 @@ Here is an example of the generated XML output:
         }
 
         return $v8;
+    }
 ]]></codefragment>
     </duplication>
 </pmd-cpd>
