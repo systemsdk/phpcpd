@@ -11,7 +11,7 @@ return Config::make()
      * -------------------------------------------------------------------------
      */
 
-    // Directories to scan (Required unless provided via CLI arguments)
+    // Directories, files or glob patterns to scan (Required unless provided via CLI arguments)
     ->withDirectories(['src', 'tests'])
 
     /*

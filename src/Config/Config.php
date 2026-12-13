@@ -48,6 +48,8 @@ final class Config
     }
 
     /**
+     * Scan targets: directories, individual files or glob patterns (*, ?, **).
+     *
      * @param array<int, string> $directories
      */
     public function withDirectories(array $directories): self
